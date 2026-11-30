@@ -1,0 +1,103 @@
+# golangci-lint v2 configuration.
+#
+# Philosophy: start from the "standard" set and add linters that catch bugs
+# that matter in storage code (dropped errors, wrong error wrapping, missed
+# enum cases). Every addition below says why it is here. Style-only linters
+# that would add noise without finding bugs are deliberately left out.
+version: "2"
+
+run:
+  tests: true # Tests are half the code of a storage engine; lint them too.
+
+linters:
+  # standard = errcheck, govet, ineffassign, staticcheck, unused.
+  default: standard
+  enable:
+    - errorlint       # Use errors.Is/As and %w. Callers must be able to test for ErrCorruption etc.
+    - nilerr          # Catches `if err != nil { return nil }`, which silently drops a failed write.
+    - exhaustive      # A switch on a record/key kind must handle every kind.
+    - errname         # Sentinel errors are named ErrXxx, error types XxxError (Go convention).
+    - forcetypeassert # An unchecked type assertion is a panic waiting to happen.
+    - gocritic        # Broad bug-finding checks (diagnostic and performance tags only).
+    - revive          # Doc comments on exported API, idiomatic naming and error strings.
+    - nolintlint      # Every //nolint must name the linter and say why.
+    - unparam         # Parameters or results that are always the same value.
+    - unconvert       # Redundant conversions, common in binary encoding code.
+    - wastedassign    # Assignments that are overwritten before being read.
+    - durationcheck   # Multiplying two time.Durations is almost always a bug.
+    - predeclared     # Do not shadow len, cap, copy, new and friends.
+    - intrange        # Prefer `for i := range n` (Go 1.22+).
+    - usetesting      # Use t.TempDir, t.Context and t.Setenv in tests.
+    - thelper         # Test helpers call t.Helper(), so failures point at the caller.
+    - misspell        # Typos in comments and strings.
+
+  settings:
+    errcheck:
+      # In a storage engine a dropped error usually means silent data loss.
+      # Close on a written file can report a deferred write error, so it is
+      # checked too. Write `_ = f.Close()` to ignore one deliberately.
+      check-type-assertions: true
+      exclude-functions:
+        # Output to a terminal or strings.Builder: a failed write there
+        # cannot be handled usefully, and checking every line hides the
+        # error checks that matter.
+        - fmt.Fprintf
+        - fmt.Fprintln
+        - fmt.Fprint
+    govet:
+      enable-all: true
+      disable:
+        - fieldalignment # Reordering struct fields for padding hurts readability; do it only when a profile says so.
+        - shadow         # Flags every `err :=` in a nested scope; too noisy to be useful.
+    exhaustive:
+      default-signifies-exhaustive: false # A `default:` must not hide a newly added kind.
+    gocritic:
+      enabled-tags: [diagnostic, performance]
+      disabled-checks:
+        # Suggests passing structs over ~80 bytes by pointer. Event payloads
+        # and Version level arrays are clearer as values, and copying them is
+        # negligible next to the I/O around them.
+        - hugeParam
+    revive:
+      rules:
+        - name: exported
+        - name: package-comments
+        - name: var-naming
+        - name: error-strings
+        - name: error-naming
+        - name: error-return
+        - name: receiver-naming
+        - name: indent-error-flow
+        - name: unreachable-code
+    thelper:
+      tb:
+        name: false # Helpers taking testing.TB may call it t; naming is style, not a bug.
+    nolintlint:
+      require-explanation: true
+      require-specific: true
+    misspell:
+      locale: US
+
+  exclusions:
+    generated: lax
+    rules:
+      # Runnable documentation examples favor the idiomatic, readable form
+      # (defer db.Close(), log.Fatal) over exhaustive error handling.
+      - path: example_test\.go
+        linters: [errcheck]
+      - path: example_test\.go
+        text: exitAfterDefer
+
+issues:
+  # Report everything; do not hide issues behind per-linter caps.
+  max-issues-per-linter: 0
+  max-same-issues: 0
+
+formatters:
+  enable:
+    - gofumpt   # Stricter superset of gofmt.
+    - goimports # Groups imports: stdlib, third party, then this module.
+  settings:
+    goimports:
+      local-prefixes:
+        - github.com/Sasmith-14/cairn
