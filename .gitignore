@@ -1,0 +1,14 @@
+#compiled binary
+/cairn
+
+#runtime database files
+data/
+*.wal
+*.sst
+
+#test output
+coverage.out
+
+#editor / OS junk
+.zed/
+.DS_Store
