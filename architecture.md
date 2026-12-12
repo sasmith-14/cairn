@@ -1,4 +1,4 @@
-## 1.Public api
+## 1. Public api
 Operations: 
 a)open - open the db
 b)get - get a key
@@ -10,7 +10,7 @@ Keys and values are []byte because bytes are fundamental and can store anything
 Put is an upsert because a separate Update would have to check if the key exists before every write, which means searching memory and several files on disk. LSM engines stay fast by skipping this.
 Get returns an error instead of a bool because a bool can't tell apart "if a key is missing" from "if something is broken".
 
-## 2.WAL byte layout
+## 2. WAL byte layout
 The record order:
 1)checksum = 4 bytes (CRC32)
 2)type = 1 byte (put = 0 and delete = 1)
@@ -31,10 +31,10 @@ it just stops the replay
 
 If fewer than 13 bytes remain, or the key/value bytes are cut short, the record is torn, so stop replay
 
-## 3.Write path
+## 3. Write path
 If power dies right after append but before the memtable update then the write is not lost cuz its already in the wal and the wal is just replayed to recover the write (records) because append fsyncs before returning
 
-## 4.Crash replay
+## 4. Crash replay
 We only apply a record after its CRC passes to avoid any torn records (garbage trails)
 
 If we don't truncate the file to offset then the new record is appened after the garbage bytes and when the wal is replayed the crc doesnt match and it stops at the garbage trail and the new write is silently lost
