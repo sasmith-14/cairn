@@ -38,3 +38,19 @@ If power dies right after append but before the memtable update then the write i
 We only apply a record after its CRC passes to avoid any torn records (garbage trails)
 
 If we don't truncate the file to offset then the new record is appened after the garbage bytes and when the wal is replayed the crc doesnt match and it stops at the garbage trail and the new write is silently lost
+
+## 5. Why SSTables
+The memtable is ram, so it can't hold everything and an unbounded wal makes restart replay slow. At 4 MiB, the memtable is written to disk as a sorted, immutable file (SSTable) and a fresh WAL starts after the SSTable fsynced. Therefore memtable uses bounded ram and the wal only replays at about 4MiB
+
+## 6. SSTable byte layout
+
+## 7. Read path
+Search order: memtable, then SSTables newest to oldest because a newer value overwrites the older one
+Stop at the first entry found for the key
+A value means return it, a tombstone means return ErrNotFound right away because searching more would give deleted values
+
+## 8. Bloom filter
+What it is: a bit array per SSTable, kept in RAM
+It could tell us two things: "Definitely not" → skip the file, "maybe" → read it
+It never gives a false "not here", but sometimes a false "maybe", because keys can share bits
+Lookups for missing keys usually skip the disk, only a false 'maybe' costs a wasted read.
