@@ -38,3 +38,28 @@ func TestWriteSSTableLayout(t *testing.T) {
 		t.Fatal(".tmp file should be gone after rename")
 	}
 }
+
+func TestSSTableGet(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "000001.sst")
+	entries := []entry{
+		{key: "cat", val: []byte("meow")},
+		{key: "dog", tombstone: true},
+		{key: "eel", val: []byte("x")},
+	}
+	if err := writeSSTable(path, entries); err != nil {
+		t.Fatal(err)
+	}
+	s, err := openSSTable(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v, tomb, ok := s.get("cat"); !ok || tomb || string(v) != "meow" {
+		t.Fatalf("cat: got %q %v %v", v, tomb, ok)
+	}
+	if _, tomb, ok := s.get("dog"); !ok || !tomb {
+		t.Fatalf("dog: want tombstone, got %v %v", tomb, ok)
+	}
+	if _, _, ok := s.get("zebra"); ok {
+		t.Fatal("zebra should not be found")
+	}
+}

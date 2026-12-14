@@ -2,8 +2,16 @@ package cairn
 
 import (
 	"encoding/binary"
+	"errors"
 	"os"
+	"sort"
 )
+
+type sstable struct {
+	data  []byte
+	index []indexEntry
+	bf    *bloom
+}
 
 // encodeSSTRecord packs one entry as: kind(1) | keyLen(4) | valLen(4) | key | val
 func encodeSSTRecord(e entry) []byte {
@@ -89,4 +97,95 @@ func writeSSTable(path string, entries []entry) error {
 		return err
 	}
 	return os.Rename(tmp, path)
+}
+
+var errBadSSTable = errors.New("cairn: bad sstable")
+
+// decodeIndex reverses encodeIndex: keyLen(4) | key | offset(4), repeated.
+func decodeIndex(b []byte) ([]indexEntry, error) {
+	var out []indexEntry
+	pos := 0
+	for pos < len(b) {
+		if pos+4 > len(b) {
+			return nil, errBadSSTable
+		}
+		kl := int(binary.LittleEndian.Uint32(b[pos : pos+4]))
+		pos += 4
+		if pos+kl+4 > len(b) {
+			return nil, errBadSSTable
+		}
+		key := string(b[pos : pos+kl])
+		pos += kl
+		off := binary.LittleEndian.Uint32(b[pos : pos+4])
+		pos += 4
+		out = append(out, indexEntry{key: key, offset: off})
+	}
+	return out, nil
+}
+
+// openSSTable loads a file and uses the footer to split it into its parts.
+func openSSTable(path string) (*sstable, error) {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	if len(b) < 12 {
+		return nil, errBadSSTable
+	}
+	footerOff := uint32(len(b) - 12)
+	f := b[footerOff:]
+	if binary.LittleEndian.Uint32(f[8:12]) != sstMagic {
+		return nil, errBadSSTable
+	}
+	indexOff := binary.LittleEndian.Uint32(f[0:4])
+	bloomOff := binary.LittleEndian.Uint32(f[4:8])
+	if indexOff > bloomOff || bloomOff > footerOff {
+		return nil, errBadSSTable
+	}
+	index, err := decodeIndex(b[indexOff:bloomOff])
+	if err != nil {
+		return nil, err
+	}
+	return &sstable{
+		data:  b[:indexOff],
+		index: index,
+		bf:    &bloom{bits: b[bloomOff:footerOff], k: 7},
+	}, nil
+}
+
+// get looks up key in this table. found=false means the table has no record of it.
+func (s *sstable) get(key string) (val []byte, tombstone bool, found bool) {
+	if !s.bf.mayContain([]byte(key)) {
+		return nil, false, false
+	}
+	i := sort.Search(len(s.index), func(i int) bool {
+		return s.index[i].key > key
+	}) - 1
+	if i < 0 {
+		return nil, false, false
+	}
+	pos := int(s.index[i].offset)
+
+	for n := 0; n < indexEvery && pos < len(s.data); n++ {
+		if pos+9 > len(s.data) {
+			return nil, false, false
+		}
+		kind := s.data[pos]
+		kl := int(binary.LittleEndian.Uint32(s.data[pos+1 : pos+5]))
+		vl := int(binary.LittleEndian.Uint32(s.data[pos+5 : pos+9]))
+		pos += 9
+		if pos+kl+vl > len(s.data) {
+			return nil, false, false
+		}
+		k := string(s.data[pos : pos+kl])
+		pos += kl
+		if k == key {
+			return s.data[pos : pos+vl], kind == 1, true
+		}
+		if k > key {
+			return nil, false, false
+		}
+		pos += vl
+	}
+	return nil, false, false
 }
