@@ -44,6 +44,25 @@ The memtable is ram, so it can't hold everything and an unbounded wal makes rest
 
 ## 6. SSTable byte layout
 
+    | data records | sparse index | bloom bits | footer (12B) |
+
+### 6.1 What it is
+An SSTable is a file created when the MemTable flushes to disk. It is sorted by key, so lookups can binary search the index and range scans can read sequentially. It is immutable: once written, it is never modified in place.
+
+### 6.2 Record layout
+Each record is: kind (1B) | keyLen (4B) | valLen (4B) | key | value. kind is 0 for a put and 1 for a tombstone. Both lengths come first so the reader can read one fixed 9-byte header and know the full record size. We store tombstones on disk because otherwise a read would fall through to an older SSTable and return the deleted key's old value.
+Example: cat → meow = 1B (0) + 4B (3) + 4B (4) + 3B "cat" + 4B "meow" = 16 bytes.
+
+### 6.3 Sparse index
+Every 16th key (and always the first key) is stored with its byte offset in the file, as keyLen (4B) | key | offset (4B). It is sparse instead of dense because storing every key takes too much RAM, while sampling keeps the index small in memory. To Get a key, we find the last index key that is less than or equal to the target key, jump to its offset, and scan forward until we find the key, pass a larger key, or reach the end of the data block.
+
+### 6.4 Bloom block
+The bloom block holds the Bloom filter's bits and sits right after the index. On Get it is checked first because it is small and lives in memory, so a NO costs 0 disk reads. Only a "maybe" goes on to the index and data.
+
+### 6.5 Footer
+The footer tells the reader where everything starts. It is at the end because the offsets are only known after the data, index and bloom block are written. It is a fixed 12 bytes: index offset (4B), bloom offset (4B), and magic number (4B). The reader finds it at offset fileSize − 12.
+Example: a 500-byte file → footer at 488 → index at 300, bloom at 420.
+
 ## 7. Read path
 Search order: memtable, then SSTables newest to oldest because a newer value overwrites the older one
 Stop at the first entry found for the key
