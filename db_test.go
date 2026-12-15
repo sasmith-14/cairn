@@ -1,6 +1,9 @@
 package cairn
 
-import "testing"
+import (
+	"fmt"
+	"testing"
+)
 
 func TestDBReopen(t *testing.T) {
 	dir := t.TempDir()
@@ -26,5 +29,45 @@ func TestDBReopen(t *testing.T) {
 	}
 	if _, err := db.Get([]byte("cat")); err != ErrNotFound {
 		t.Fatalf("cat should be deleted, err=%v", err)
+	}
+}
+
+func TestDBFlushAndReopen(t *testing.T) {
+	dir := t.TempDir()
+	db, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	db.mem.limit = 50 // tiny limit so flushes happen fast
+	for i := 0; i < 20; i++ {
+		k := fmt.Sprintf("key%02d", i)
+		if err := db.Put([]byte(k), []byte("v"+k)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(db.ssts) == 0 {
+		t.Fatal("expected at least one flush")
+	}
+	db.Delete([]byte("key03"))
+	db.Close()
+
+	db, err = Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	t.Logf("sst files after reopen: %d", len(db.ssts))
+	for i := 0; i < 20; i++ {
+		k := fmt.Sprintf("key%02d", i)
+		v, err := db.Get([]byte(k))
+		if i == 3 {
+			if err != ErrNotFound {
+				t.Fatalf("key03 should be deleted, got %q", v)
+			}
+			continue
+		}
+		if err != nil || string(v) != "v"+k {
+			t.Fatalf("%s: got %q, %v", k, v, err)
+		}
 	}
 }

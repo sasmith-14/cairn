@@ -2,12 +2,17 @@ package cairn
 
 import (
 	"errors"
+	"fmt"
+	"os"
 	"path/filepath"
 )
 
 type DB struct {
-	wal *WAL
-	mem *memtable
+	dir    string
+	wal    *WAL
+	mem    *memtable
+	ssts   []*sstable // oldest first, newest last
+	nextID int        // number for the next .sst file
 }
 
 func Open(dir string) (*DB, error) {
@@ -23,7 +28,24 @@ func Open(dir string) (*DB, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &DB{wal: w, mem: mem}, nil
+	db := &DB{dir: dir, wal: w, mem: mem, nextID: 1}
+	names, err := filepath.Glob(filepath.Join(dir, "*.sst"))
+	if err != nil {
+		return nil, err
+	}
+	for _, name := range names {
+		t, err := openSSTable(name)
+		if err != nil {
+			return nil, err
+		}
+		db.ssts = append(db.ssts, t)
+		var id int
+		fmt.Sscanf(filepath.Base(name), "%d.sst", &id)
+		if id >= db.nextID {
+			db.nextID = id + 1
+		}
+	}
+	return db, nil
 }
 
 func (db *DB) Put(key, val []byte) error {
@@ -31,6 +53,9 @@ func (db *DB) Put(key, val []byte) error {
 		return err
 	}
 	db.mem.put(string(key), val, false)
+	if db.mem.full() {
+		return db.flush()
+	}
 	return nil
 }
 
@@ -39,19 +64,62 @@ func (db *DB) Delete(key []byte) error {
 		return err
 	}
 	db.mem.delete(string(key))
+	if db.mem.full() {
+		return db.flush()
+	}
 	return nil
 }
 
 var ErrNotFound = errors.New("cairn: key not found")
 
 func (db *DB) Get(key []byte) ([]byte, error) {
-	val, tomb, found := db.mem.get(string(key))
-	if !found || tomb {
-		return nil, ErrNotFound
+	k := string(key)
+	if val, tomb, found := db.mem.get(k); found {
+		if tomb {
+			return nil, ErrNotFound
+		}
+		return val, nil
 	}
-	return val, nil
+	for i := len(db.ssts) - 1; i >= 0; i-- {
+		if val, tomb, found := db.ssts[i].get(k); found {
+			if tomb {
+				return nil, ErrNotFound
+			}
+			return val, nil
+		}
+	}
+	return nil, ErrNotFound
 }
 
 func (db *DB) Close() error {
 	return db.wal.close()
+}
+
+// flush writes the memtable to a new .sst file, then starts fresh.
+func (db *DB) flush() error {
+	path := filepath.Join(db.dir, fmt.Sprintf("%06d.sst", db.nextID))
+	if err := writeSSTable(path, db.mem.entries); err != nil {
+		return err
+	}
+	t, err := openSSTable(path)
+	if err != nil {
+		return err
+	}
+	db.ssts = append(db.ssts, t)
+	db.nextID++
+	db.mem = newMemtable(db.mem.limit)
+
+	walPath := filepath.Join(db.dir, "cairn.wal")
+	if err := db.wal.close(); err != nil {
+		return err
+	}
+	if err := os.Remove(walPath); err != nil {
+		return err
+	}
+	w, err := openWAL(walPath, true)
+	if err != nil {
+		return err
+	}
+	db.wal = w
+	return nil
 }
