@@ -83,3 +83,13 @@ The SSTable must be durable before the WAL is deleted, so the data is always in 
 Files are named %06d.sst (000001, 000002…), so name order = age order.
 On Open: replay the WAL, then load every *.sst oldest → newest and set nextID = biggest number + 1, so a flush never reuses (and overwrites) a name.
 Leftover .tmp files from a crash don't match *.sst and are ignored.
+
+## 10. Compaction
+Why:
+Each flush adds a new SSTable, so overwritten values and tombstones pile up—wasting disk space and slowing down Get. Compaction merges the pile back into one clean file.
+Rule:
+Newest version wins and older ones are discarded. If a key's newest entry is a tombstone, it is dropped completely—safe because every SSTable is merged together, leaving no older file behind to resurrect it.
+Steps:
+Read all SSTables, merge keys (newest wins), write to a .tmp file, fsync, rename it to the final SSTable name, swap the in-memory list, and delete the old files.
+Crash safety:
+If power dies before the rename, the original SSTables are untouched and the partial .tmp file is ignored on restart. If power dies after the rename but before cleanup, the new file is intact, but the old files linger and could resurrect dropped tombstones. To prevent this, the compacted file is named NNNNNN.c.sst with the next ID, so it is always the newest. On Open, if a .c.sst exists, every .sst with a smaller ID is deleted before loading, which is safe because compaction already merged all of them.
