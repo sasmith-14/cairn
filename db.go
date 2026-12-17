@@ -5,9 +5,11 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sync"
 )
 
 type DB struct {
+	mu     sync.RWMutex
 	dir    string
 	wal    *WAL
 	mem    *memtable
@@ -71,6 +73,8 @@ func Open(dir string) (*DB, error) {
 }
 
 func (db *DB) Put(key, val []byte) error {
+	db.mu.Lock()
+	defer db.mu.Unlock()
 	if err := db.wal.append(0, key, val); err != nil {
 		return err
 	}
@@ -82,6 +86,8 @@ func (db *DB) Put(key, val []byte) error {
 }
 
 func (db *DB) Delete(key []byte) error {
+	db.mu.Lock()
+	defer db.mu.Unlock()
 	if err := db.wal.append(1, key, nil); err != nil {
 		return err
 	}
@@ -95,6 +101,8 @@ func (db *DB) Delete(key []byte) error {
 var ErrNotFound = errors.New("cairn: key not found")
 
 func (db *DB) Get(key []byte) ([]byte, error) {
+	db.mu.RLock()
+	defer db.mu.RUnlock()
 	k := string(key)
 	if val, tomb, found := db.mem.get(k); found {
 		if tomb {
@@ -114,6 +122,8 @@ func (db *DB) Get(key []byte) ([]byte, error) {
 }
 
 func (db *DB) Close() error {
+	db.mu.Lock()
+	defer db.mu.Unlock()
 	return db.wal.close()
 }
 
@@ -147,6 +157,8 @@ func (db *DB) flush() error {
 }
 
 func (db *DB) Compact() error {
+	db.mu.Lock()
+	defer db.mu.Unlock()
 	if len(db.ssts) < 2 {
 		return nil // nothing to merge
 	}
@@ -165,6 +177,8 @@ func (db *DB) Compact() error {
 }
 
 func (db *DB) Scan(start, end []byte) ([]KV, error) {
+	db.mu.RLock()
+	defer db.mu.RUnlock()
 	lists := make([][]entry, 0, len(db.ssts)+1)
 	for _, s := range db.ssts { // oldest first
 		es, err := s.entries()
