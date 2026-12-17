@@ -15,6 +15,11 @@ type DB struct {
 	nextID int        // number for the next .sst file
 }
 
+type KV struct {
+	Key []byte
+	Val []byte
+}
+
 func Open(dir string) (*DB, error) {
 	path := filepath.Join(dir, "cairn.wal")
 	mem := newMemtable(4 << 20)
@@ -157,4 +162,24 @@ func (db *DB) Compact() error {
 	db.ssts = []*sstable{s}
 	db.nextID++
 	return removeOlder(db.dir, id)
+}
+
+func (db *DB) Scan(start, end []byte) ([]KV, error) {
+	lists := make([][]entry, 0, len(db.ssts)+1)
+	for _, s := range db.ssts { // oldest first
+		es, err := s.entries()
+		if err != nil {
+			return nil, err
+		}
+		lists = append(lists, es)
+	}
+	lists = append(lists, db.mem.entries) // newest LAST
+
+	var out []KV
+	for _, e := range mergeEntries(lists) {
+		if e.key >= string(start) && e.key < string(end) {
+			out = append(out, KV{Key: []byte(e.key), Val: e.val})
+		}
+	}
+	return out, nil
 }

@@ -41,3 +41,34 @@ func TestCompact(t *testing.T) {
 		t.Fatalf("c: want ErrNotFound, got %v", err)
 	}
 }
+
+func TestScan(t *testing.T) {
+	db, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+
+	db.Put([]byte("a"), []byte("1"))
+	db.Put([]byte("b"), []byte("2"))
+	db.Put([]byte("d"), []byte("4"))
+	db.flush() // sst1
+	db.Put([]byte("b"), []byte("7"))
+	db.Delete([]byte("c"))
+	db.flush() // sst2
+	db.Put([]byte("c"), []byte("5"))
+	db.Put([]byte("e"), []byte("9")) // memtable
+
+	got, err := db.Scan([]byte("b"), []byte("e"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "b=7 c=5 d=4 "
+	s := ""
+	for _, kv := range got {
+		s += string(kv.Key) + "=" + string(kv.Val) + " "
+	}
+	if s != want {
+		t.Fatalf("got %q, want %q", s, want)
+	}
+}
