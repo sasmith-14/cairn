@@ -29,6 +29,23 @@ func Open(dir string) (*DB, error) {
 		return nil, err
 	}
 	db := &DB{dir: dir, wal: w, mem: mem, nextID: 1}
+	cs, err := filepath.Glob(filepath.Join(dir, "*.c.sst"))
+	if err != nil {
+		return nil, err
+	}
+	maxC := 0
+	for _, p := range cs {
+		var n int
+		fmt.Sscanf(filepath.Base(p), "%06d", &n)
+		if n > maxC {
+			maxC = n
+		}
+	}
+	if maxC > 0 {
+		if err := removeOlder(dir, maxC); err != nil {
+			return nil, err
+		}
+	}
 	names, err := filepath.Glob(filepath.Join(dir, "*.sst"))
 	if err != nil {
 		return nil, err
@@ -122,4 +139,22 @@ func (db *DB) flush() error {
 	}
 	db.wal = w
 	return nil
+}
+
+func (db *DB) Compact() error {
+	if len(db.ssts) < 2 {
+		return nil // nothing to merge
+	}
+	id := db.nextID
+	path := filepath.Join(db.dir, fmt.Sprintf("%06d.c.sst", id))
+	if err := compactSSTables(db.ssts, path); err != nil {
+		return err
+	}
+	s, err := openSSTable(path)
+	if err != nil {
+		return err
+	}
+	db.ssts = []*sstable{s}
+	db.nextID++
+	return removeOlder(db.dir, id)
 }

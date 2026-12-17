@@ -189,3 +189,26 @@ func (s *sstable) get(key string) (val []byte, tombstone bool, found bool) {
 	}
 	return nil, false, false
 }
+
+func (s *sstable) entries() ([]entry, error) {
+	var out []entry
+	pos := 0
+	for pos < len(s.data) {
+		if pos+9 > len(s.data) {
+			return nil, errBadSSTable
+		}
+		kind := s.data[pos]
+		kl := int(binary.LittleEndian.Uint32(s.data[pos+1 : pos+5]))
+		vl := int(binary.LittleEndian.Uint32(s.data[pos+5 : pos+9]))
+		pos += 9
+		if pos+kl+vl > len(s.data) {
+			return nil, errBadSSTable
+		}
+		k := string(s.data[pos : pos+kl])
+		pos += kl
+		v := s.data[pos : pos+vl]
+		pos += vl
+		out = append(out, entry{key: k, val: v, tombstone: kind == 1})
+	}
+	return out, nil
+}
