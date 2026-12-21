@@ -93,3 +93,19 @@ Steps:
 Read all SSTables, merge keys (newest wins), write to a .tmp file, fsync, rename it to the final SSTable name, swap the in-memory list, and delete the old files.
 Crash safety:
 If power dies before the rename, the original SSTables are untouched and the partial .tmp file is ignored on restart. If power dies after the rename but before cleanup, the new file is intact, but the old files linger and could resurrect dropped tombstones. To prevent this, the compacted file is named NNNNNN.c.sst with the next ID, so it is always the newest. On Open, if a .c.sst exists, every .sst with a smaller ID is deleted before loading, which is safe because compaction already merged all of them.
+
+## 11. Scan & Concurrency
+
+### Scan(start, end)
+- Returns every live key in [start, end): start is included, end is not.
+- Collects entries from SSTables oldest-first, then the memtable last.
+- mergeEntries keeps the LAST value it sees per key, so newest wins.
+- Tombstoned keys are dropped by the merge, so deleted keys never appear.
+- Result is sorted by key.
+
+### Locking (sync.RWMutex)
+- RLock: Get, Scan. Many readers can run at once.
+- Lock: Put, Delete, Compact, Close. A writer runs alone.
+- Close takes Lock so it waits for in-flight operations to finish.
+- RWMutex is not reentrant, so internal helpers (flush, etc.) never lock.
+  Only the public methods lock.
