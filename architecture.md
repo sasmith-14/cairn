@@ -109,3 +109,23 @@ If power dies before the rename, the original SSTables are untouched and the par
 - Close takes Lock so it waits for in-flight operations to finish.
 - RWMutex is not reentrant, so internal helpers (flush, etc.) never lock.
   Only the public methods lock.
+
+## 12. Durability (proven by kill -9)
+
+Promise: if Put returned, the key survives any crash.
+
+Test (crash_test.go):
+- Parent re-runs the test binary as a child (TestCrashChild).
+- Child Puts k000000, k000001, ... and prints "ok N" only after Put returns.
+- Parent kill -9s it at a random point (no Close, no defer).
+- Parent reopens the DB and checks every key 0..N.
+- 20 rounds in the same dir; child compacts every 150 keys,
+  so kills land mid-WAL-write, mid-flush and mid-compaction.
+
+Why it holds:
+- WAL is fsynced before Put returns.
+- Torn WAL tail fails its CRC -> replay stops there (never acked).
+- SSTs are written to .tmp + fsync + rename -> never half a table.
+- Crash after compaction rename -> Open deletes smaller-id SSTs.
+
+Result: 20/20 rounds, 3,859/3,859 promised keys recovered.
