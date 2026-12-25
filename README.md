@@ -14,7 +14,7 @@ LSM-tree databases work. Standard library only.
 - **Compact:** merges all SSTables into one, dropping old values and
   deleted keys.
 
-The byte layouts and crash cases are in [architecture.md](architecture.md).
+The byte layouts and crash cases are in [architecture.md](docs/architecture.md).
 
 ## Try it
 

@@ -7,7 +7,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/sasmith-14/cairn"
+	cairn "github.com/sasmith-14/cairn/engine"
 )
 
 const usage = `usage: cairn [-dir path] <command>
