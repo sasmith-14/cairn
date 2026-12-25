@@ -73,7 +73,7 @@ If a file has no record of the key, keep going to the older file. Only a found r
 What it is: a bit array per SSTable, kept in RAM
 It could tell us two things: "Definitely not" → skip the file, "maybe" → read it
 It never gives a false "not here", but sometimes a false "maybe", because keys can share bits
-Lookups for missing keys usually skip the disk, only a false 'maybe' costs a wasted read
+Lookups for missing keys usually skip the whole table; only a false "maybe" costs a wasted search (Tables are loaded in RAM here, so this saves CPU work, not disk reads)
 10 bits per key and k = 7 hashes give about 1% false "maybe" (my test measured 10/1000).
 Tombstones go into the bloom too. Otherwise the bloom says NO, the tombstone is skipped, and the older file's deleted value comes back.
 
@@ -110,17 +110,17 @@ If power dies before the rename, the original SSTables are untouched and the par
 - RWMutex is not reentrant, so internal helpers (flush, etc.) never lock.
   Only the public methods lock.
 
-## 12. Durability (proven by kill -9)
+## 12. Durability (tested with kill -9)
 
-Promise: if Put returned, the key survives any crash.
+Promise: if Put returned, the key survives a process crash.
 
 Test (crash_test.go):
 - Parent re-runs the test binary as a child (TestCrashChild).
 - Child Puts k000000, k000001, ... and prints "ok N" only after Put returns.
 - Parent kill -9s it at a random point (no Close, no defer).
 - Parent reopens the DB and checks every key 0..N.
-- 20 rounds in the same dir; child compacts every 150 keys,
-  so kills land mid-WAL-write, mid-flush and mid-compaction.
+- 20 rounds in the same dir, with ~14 KB values; the child compacts
+  every 150 keys, so flushes and compactions run between the kills.
 
 Why it holds:
 - WAL is fsynced before Put returns.
@@ -128,4 +128,8 @@ Why it holds:
 - SSTs are written to .tmp + fsync + rename -> never half a table.
 - Crash after compaction rename -> Open deletes smaller-id SSTs.
 
-Result: 20/20 rounds, 3,859/3,859 promised keys recovered.
+Result: 20/20 rounds, no promised key lost (about 4,000 keys per run;
+the count varies because the kill point is random).
+
+Not tested: a real power cut. kill -9 stops only the process, so the OS
+still writes out what it was given.
