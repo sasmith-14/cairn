@@ -5,12 +5,16 @@ import (
 	"errors"
 	"os"
 	"sort"
+	"sync/atomic"
 )
 
 type sstable struct {
 	data  []byte
 	index []indexEntry
 	bf    *bloom
+
+	checks atomic.Uint64
+	skips  atomic.Uint64
 }
 
 // encodeSSTRecord packs one entry as: kind(1) | keyLen(4) | valLen(4) | key | val
@@ -155,7 +159,9 @@ func openSSTable(path string) (*sstable, error) {
 
 // get looks up key in this table. found=false means the table has no record of it.
 func (s *sstable) get(key string) (val []byte, tombstone bool, found bool) {
+	s.checks.Add(1)
 	if !s.bf.mayContain([]byte(key)) {
+		s.skips.Add(1)
 		return nil, false, false
 	}
 	i := sort.Search(len(s.index), func(i int) bool {

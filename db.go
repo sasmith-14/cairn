@@ -17,6 +17,15 @@ type DB struct {
 	nextID int        // number for the next .sst file
 }
 
+// Stats is a snapshot of what the DB holds right now.
+type Stats struct {
+	MemKeys     int    // keys in the memtable
+	SSTables    int    // number of .sst files
+	DiskBytes   int64  // all .sst files + the WAL
+	BloomChecks uint64 // times a bloom was asked
+	BloomSkips  uint64 // times a bloom said NO
+}
+
 type KV struct {
 	Key []byte
 	Val []byte
@@ -148,7 +157,7 @@ func (db *DB) flush() error {
 	if err := os.Remove(walPath); err != nil {
 		return err
 	}
-	w, err := openWAL(walPath, true)
+	w, err := openWAL(walPath, db.wal.sync)
 	if err != nil {
 		return err
 	}
@@ -196,4 +205,35 @@ func (db *DB) Scan(start, end []byte) ([]KV, error) {
 		}
 	}
 	return out, nil
+}
+
+func (db *DB) Stats() (Stats, error) {
+	db.mu.RLock()
+	defer db.mu.RUnlock()
+	st := Stats{MemKeys: len(db.mem.entries), SSTables: len(db.ssts)}
+	for _, s := range db.ssts {
+		st.BloomChecks += s.checks.Load()
+		st.BloomSkips += s.skips.Load()
+	}
+	paths, err := filepath.Glob(filepath.Join(db.dir, "*.sst"))
+	if err != nil {
+		return Stats{}, err
+	}
+	paths = append(paths, filepath.Join(db.dir, "cairn.wal"))
+	for _, p := range paths {
+		info, err := os.Stat(p)
+		if err != nil {
+			return Stats{}, err
+		}
+		st.DiskBytes += info.Size()
+	}
+	return st, nil
+}
+
+// SetSync turns the fsync after every write on or off.
+// Off is fast, but a power cut can lose recent writes.
+func (db *DB) SetSync(on bool) {
+	db.mu.Lock()
+	defer db.mu.Unlock()
+	db.wal.sync = on
 }

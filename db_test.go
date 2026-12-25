@@ -71,3 +71,30 @@ func TestDBFlushAndReopen(t *testing.T) {
 		}
 	}
 }
+
+func TestStats(t *testing.T) {
+	db, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	db.SetSync(false)
+	db.mem.limit = 100 // tiny, so it flushes often
+	for i := 0; i < 50; i++ {
+		if err := db.Put([]byte(fmt.Sprintf("k%03d", i)), []byte("value")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if db.wal.sync {
+		t.Fatal("flush turned fsync back on")
+	}
+	db.Get([]byte("missing"))
+	st, err := db.Stats()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("%+v", st)
+	if st.SSTables != 4 || st.MemKeys != 2 || st.DiskBytes == 0 || st.BloomChecks != 4 {
+		t.Fatalf("bad stats: %+v", st)
+	}
+}
